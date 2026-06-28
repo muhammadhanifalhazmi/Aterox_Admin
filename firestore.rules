@@ -1,0 +1,74 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isAuth() {
+      return request.auth != null;
+    }
+
+    function uid() {
+      return request.auth.uid;
+    }
+
+    function hasRole(roleName) {
+      return isAuth()
+        && exists(/databases/$(database)/documents/users/$(uid()))
+        && get(/databases/$(database)/documents/users/$(uid())).data.role == roleName;
+    }
+
+    function getUserData() {
+      return get(/databases/$(database)/documents/users/$(uid())).data;
+    }
+
+    function isOutletOwner(outletId) {
+      return isAuth()
+        && exists(/databases/$(database)/documents/outlets/$(outletId))
+        && get(/databases/$(database)/documents/outlets/$(outletId)).data.ownerId == uid();
+    }
+
+    function onlyAllowedFields(allowedFields) {
+      return request.resource.data.diff(resource.data).affectedKeys()
+        .hasOnly(allowedFields);
+    }
+
+    match /users/{userId} {
+      allow read: if isAuth()
+        && (request.auth.uid == userId || hasRole('owner'));
+
+      allow create: if false;
+
+      allow update: if isAuth()
+        && request.auth.uid == userId
+        && onlyAllowedFields(['name']);
+
+      allow delete: if false;
+    }
+
+    match /outlets/{outletId} {
+      allow read: if isAuth() && (hasRole('owner') || isOutletOwner(outletId));
+      allow create: if isAuth() && hasRole('owner');
+      allow update: if isAuth() && isOutletOwner(outletId);
+      allow delete: if false;
+    }
+
+    match /outlet_members/{membershipId} {
+      allow read: if isAuth()
+        && (isOutletOwner(resource.data.outletId) || resource.data.userId == uid());
+
+      allow create: if isAuth()
+        && isOutletOwner(request.resource.data.outletId);
+
+      allow update: if isAuth()
+        && isOutletOwner(resource.data.outletId);
+
+      allow delete: if isAuth()
+        && isOutletOwner(resource.data.outletId);
+    }
+
+    match /pending_invites/{token} {
+      allow read: if isAuth();
+      allow create: if isAuth() && (hasRole('owner') || hasRole('manager'));
+      allow delete: if false;
+    }
+  }
+}
